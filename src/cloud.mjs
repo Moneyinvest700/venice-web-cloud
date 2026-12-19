@@ -141,7 +141,12 @@ http.on('request', (req, res) => {
 
   // Public liveness probe: no account details, nothing to leak.
   if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/healthz')) {
-    return sendJson(res, 200, { ok: true, service: 'venice-web', models: modelIds.length })
+    return sendJson(res, 200, {
+      ok: true,
+      service: 'venice-web',
+      models: modelIds.length,
+      uptimeSeconds: Math.round(process.uptime()),
+    })
   }
 
   if (!API_KEY) {
@@ -206,6 +211,18 @@ http.listen(LISTEN_PORT, LISTEN_HOST, async () => {
 http.keepAliveTimeout = 65_000
 http.requestTimeout = 0
 http.setTimeout?.(Math.max(requestTimeoutMs, 0))
+
+// A free Render instance spins down after 15 minutes without traffic. A request
+// to our own public URL counts as traffic, so the process pings itself well
+// inside that window and never goes idle.
+const keepaliveUrl = (process.env.KEEPALIVE_URL || process.env.RENDER_EXTERNAL_URL || '').replace(/\/+$/, '')
+if (keepaliveUrl) {
+  const ping = () => {
+    fetch(`${keepaliveUrl}/healthz`, { signal: AbortSignal.timeout(20000) }).catch(() => {})
+  }
+  setInterval(ping, 10 * 60 * 1000).unref()
+  log(`self-ping every 10 min: ${keepaliveUrl}/healthz`)
+}
 
 const shutdown = () => http.close(() => process.exit(0))
 process.on('SIGTERM', shutdown)
